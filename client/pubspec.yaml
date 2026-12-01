@@ -10,14 +10,14 @@ environment:
   sdk: ^3.13.4
 
 dependencies:
-  firebase_core: ^4.15.0
-  firebase_messaging: ^16.7.0
+  firebase_core: ^4.15.2
+  firebase_messaging: ^16.7.1
   flutter:
     sdk: flutter
   flutter_secure_storage: ^11.2.0
   http: ^1.6.0
-  mobile_scanner: ^7.4.2
-  qr: ^4.0.0
+  mobile_scanner: ^7.5.0
+  qr: ^4.0.1
   url_launcher: ^6.3.3
 
 dev_dependencies:
