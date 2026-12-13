@@ -129,7 +129,8 @@ On every push to `main`:
    notes name the image and its digest and the app's signing certificate,
    followed by the generated notes, with the deployment files, the SDK's
    files, the app and `SHA256SUMS` (all of them) attached.
-10. After the GitHub release succeeds, the `publish` job gives the same
+10. After the GitHub release succeeds, the shared `publish-image-version.yml`
+    workflow (action-workflows) gives the same
     digest the version tag `ghcr.io/rodrigofabreu/signalhub:X.Y.Z`. A version
     tag that already points at a different digest fails the job: published
     versions are immutable.

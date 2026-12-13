@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       next: ${{ steps.version.outputs.next }}
+      plain: ${{ steps.version.outputs.plain }}
     steps:
       - name: Check publication branch
         env:
@@ -47,6 +48,7 @@ jobs:
         run: |
           next=$(python scripts/release/release.py next-version)
           echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "plain=${next#v}" >> "$GITHUB_OUTPUT"
       - if: steps.version.outputs.next == ''
         run: echo "HEAD is already released; nothing to do."
 
@@ -295,39 +297,14 @@ jobs:
     name: Publish the version tag
     needs: [version, image, release]
     if: needs.version.outputs.next != ''
-    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-    steps:
-      - env:
-          TOKEN: ${{ github.token }}
-        run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-      - env:
-          NEXT: ${{ needs.version.outputs.next }}
-          DIGEST: ${{ needs.image.outputs.digest }}
-        run: |
-          version=${NEXT#v}
-          if out=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' 2>&1); then
-            existing=$(jq --raw-output .digest <<< "$out")
-            if [ "$existing" = "$DIGEST" ]; then
-              echo "$IMAGE:$version is already published ($DIGEST)."
-              exit 0
-            fi
-            echo "::error::$IMAGE:$version already exists with another digest ($existing); published versions are immutable."
-            exit 1
-          fi
-          case "$out" in
-            *"not found"*|*"manifest unknown"*|*MANIFEST_UNKNOWN*) ;;
-            *) echo "::error::Could not verify that $IMAGE:$version is unused."; echo "$out" >&2; exit 1 ;;
-          esac
-          docker buildx imagetools create --tag "$IMAGE:$version" "$IMAGE@$DIGEST"
-          published=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq --raw-output .digest)
-          if [ "$published" != "$DIGEST" ]; then
-            echo "::error::$IMAGE:$version should be $DIGEST but is $published."
-            exit 1
-          fi
-          echo "$IMAGE:$version ($DIGEST)" >> "$GITHUB_STEP_SUMMARY"
+    uses: RodrigoFAbreu/action-workflows/.github/workflows/publish-image-version.yml@main
+    with:
+      image: ghcr.io/rodrigofabreu/signalhub
+      source: ghcr.io/rodrigofabreu/signalhub@${{ needs.image.outputs.digest }}
+      version: ${{ needs.version.outputs.plain }}
 
   latest:
     name: Promote released image to latest

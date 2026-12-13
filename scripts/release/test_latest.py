@@ -26,8 +26,8 @@ class LatestCallerTests(unittest.TestCase):
         source = (ROOT / ".github/workflows/build-and-publish.yml").read_text()
         job = source.split("\n  publish:\n", 1)[1].split("\n  latest:\n", 1)[0]
         self.assertIn("needs: [version, image, release]", job)
-        self.assertEqual(source.count('--tag "$IMAGE:$version"'), 1)
-        self.assertIn('--tag "$IMAGE:$version"', job)
+        self.assertNotIn('--tag "$IMAGE:$version"', source)
+        self.assertIn("publish-image-version.yml@main", job)
 
 
 if __name__ == "__main__":
