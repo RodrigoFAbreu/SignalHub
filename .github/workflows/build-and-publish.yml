@@ -1,10 +1,13 @@
 name: Build and publish
 
 # CI calls this workflow after the merged commit passes validation. Publish the
-# backend image for it, check that image on both platforms, then tag the commit
-# with the next semantic version and publish a GitHub release naming the image,
-# with the deployment files that run it, the Python SDK's files and the signed
-# Android app attached.
+# backend image for it under the commit's own tag, check that image on both
+# platforms, then tag the commit with the next semantic version and publish a
+# GitHub release naming the image, with the deployment files that run it, the
+# Python SDK's files and the signed Android app attached. Only when the whole
+# release has succeeded does the image get its version tag and the latest alias:
+# the version tag is the name the homelab follows, so it must never exist for a
+# release that failed.
 on:
   workflow_call:
   workflow_dispatch:
@@ -29,6 +32,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       next: ${{ steps.version.outputs.next }}
+      plain: ${{ steps.version.outputs.plain }}
     steps:
       - name: Check publication branch
         env:
@@ -44,11 +48,12 @@ jobs:
         run: |
           next=$(python scripts/release/release.py next-version)
           echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "plain=${next#v}" >> "$GITHUB_OUTPUT"
       - if: steps.version.outputs.next == ''
         run: echo "HEAD is already released; nothing to do."
 
   # Each platform is built natively on its own runner and pushed by digest,
-  # untagged; the image job joins them under the version's tag.
+  # untagged; the image job joins them under the commit's tag.
   image-amd64:
     needs: version
     if: needs.version.outputs.next != ''
@@ -105,8 +110,9 @@ jobs:
           NEXT: ${{ needs.version.outputs.next }}
         run: echo "digest=$(scripts/release/build-image.sh "${NEXT#v}" "$GITHUB_SHA" push)" >> "$GITHUB_OUTPUT"
 
-  # Publish the versioned multi-platform image before its runtime checks.
-  # The rolling latest alias is promoted after the complete release succeeds.
+  # Join the two platforms into one multi-platform image under the commit's tag,
+  # the candidate the checks run against. It gets no version tag here: that is
+  # published by the publish job after the complete release succeeds.
   image:
     needs: [version, image-amd64, image-arm64]
     runs-on: ubuntu-latest
@@ -126,16 +132,16 @@ jobs:
           ARM64: ${{ needs.image-arm64.outputs.digest }}
         run: |
           version=${NEXT#v}
-          docker buildx imagetools create --tag "$IMAGE:$version" \
+          docker buildx imagetools create --tag "$IMAGE:$GITHUB_SHA" \
             --annotation "index:org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --annotation "index:org.opencontainers.image.version=$version" \
             --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
             --annotation "index:org.opencontainers.image.description=SignalHub $version backend" \
             "$IMAGE@$AMD64" "$IMAGE@$ARM64"
-          digest=$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq --raw-output .digest)
+          digest=$(docker buildx imagetools inspect "$IMAGE:$GITHUB_SHA" --format '{{json .Manifest}}' | jq --raw-output .digest)
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
-  # Pulls the tagged image on each platform, as an operator would, and checks
+  # Pulls the candidate image on each platform, as an operator would, and checks
   # that it runs and reports this release and commit.
   check:
     needs: [version, image]
@@ -156,8 +162,8 @@ jobs:
       - env:
           NEXT: ${{ needs.version.outputs.next }}
         run: |
-          docker pull "$IMAGE:${NEXT#v}"
-          scripts/release/check-image.sh "$IMAGE:${NEXT#v}" "${NEXT#v}" "$GITHUB_SHA"
+          docker pull "$IMAGE:$GITHUB_SHA"
+          scripts/release/check-image.sh "$IMAGE:$GITHUB_SHA" "${NEXT#v}" "$GITHUB_SHA"
 
   # The release's Android app, SignalHub-X.Y.Z.apk, signed with SignalHub's
   # release key (client/README.md#signing). The key exists only in this job,
@@ -282,9 +288,27 @@ jobs:
           gh release create "$NEXT" --target "$GITHUB_SHA" --title "$NEXT" --notes "$notes" --generate-notes \
             "$RUNNER_TEMP"/assets/*
 
+  # The version tag (X.Y.Z) is the name the homelab follows to deploy releases,
+  # so it is created only now: the image has passed its runtime checks and the
+  # whole release (app, SDK, deployment files) is published. A release that
+  # failed earlier leaves no version tag behind. A published version is
+  # immutable: the tag is never moved to another image.
+  publish:
+    name: Publish the version tag
+    needs: [version, image, release]
+    if: needs.version.outputs.next != ''
+    permissions:
+      contents: read
+      packages: write
+    uses: RodrigoFAbreu/action-workflows/.github/workflows/publish-image-version.yml@main
+    with:
+      image: ghcr.io/rodrigofabreu/signalhub
+      source: ghcr.io/rodrigofabreu/signalhub@${{ needs.image.outputs.digest }}
+      version: ${{ needs.version.outputs.plain }}
+
   latest:
     name: Promote released image to latest
-    needs: [version, image, release]
+    needs: [version, image, release, publish]
     if: needs.version.outputs.next != ''
     permissions:
       contents: read

@@ -92,10 +92,10 @@ On every push to `main`:
    `revision`, `created` and `source`. Each platform is pushed to GHCR by
    digest, with BuildKit's provenance (`mode=max`) and SBOM attestations,
    stored beside the image in the registry.
-4. The two are tagged as one multi-platform image,
-   `ghcr.io/rodrigofabreu/signalhub:X.Y.Z`. This version tag identifies the
-   candidate that the remaining release jobs validate.
-5. On both platforms the tagged image is pulled and checked by
+4. The two are joined into one multi-platform image tagged only with the
+   commit, `ghcr.io/rodrigofabreu/signalhub:<commit>`. This candidate has no
+   version tag yet.
+5. On both platforms the candidate is pulled and checked by
    `scripts/release/check-image.sh`: the labels, the architecture, and,
    started with PostgreSQL, the version and commit at `/q/info` and in the
    startup summary.
@@ -129,11 +129,16 @@ On every push to `main`:
    notes name the image and its digest and the app's signing certificate,
    followed by the generated notes, with the deployment files, the SDK's
    files, the app and `SHA256SUMS` (all of them) attached.
-10. After the GitHub release succeeds, the `latest` job copies that released
+10. After the GitHub release succeeds, the shared `publish-image-version.yml`
+    workflow (action-workflows) gives the same
+    digest the version tag `ghcr.io/rodrigofabreu/signalhub:X.Y.Z`. A version
+    tag that already points at a different digest fails the job: published
+    versions are immutable.
+11. The `latest` job then copies that released
     multi-platform manifest to `ghcr.io/rodrigofabreu/signalhub:latest`.
     It preserves the source manifest and both supported platforms. A failed
-    image check, APK build or release prevents this promotion. If promotion
-    itself fails, rerun the failed job to publish the alias for that release.
+    image check, APK build or release prevents both the version tag and this
+    promotion. If either job fails, rerun it to finish that release.
 
 The CI workflow handles pull requests, pushes to main and manual validation.
 Every run executes the reusable validation components. A push to main calls the
