@@ -56,6 +56,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # the release tags, for the upgrades
+      # Some hosted runners start with something already listening on 80 or 443,
+      # where the proxy profile of the Compose stack publishes them ("address
+      # already in use", on every stack of the job). A runner is a throwaway
+      # machine, so what holds them is named in the log, then stopped.
+      - name: Free the proxy ports (80 and 443)
+        run: |
+          holders() { sudo ss --no-header --listening --tcp --udp --numeric --processes '( sport = :80 or sport = :443 )'; }
+          holders
+          for pid in $(holders | grep --only-matching 'pid=[0-9]*' | cut --delimiter='=' --fields=2 | sort --unique); do
+            echo "stopping $pid: $(ps --no-headers --pid "$pid" --format args)"
+            sudo kill "$pid"
+          done
+          sleep 2
+          if [ -n "$(holders)" ]; then holders; echo "::error::port 80 or 443 is still in use"; exit 1; fi
       - uses: ./.github/actions/load-backend-images
         with:
           artifact: ${{ inputs.images && format('{0}-{1}', inputs.images, matrix.arch) || '' }}
